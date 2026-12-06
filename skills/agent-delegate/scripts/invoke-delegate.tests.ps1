@@ -74,7 +74,8 @@ function Invoke-MockReview {
 }
 
 try {
-    Test-Route @{} @{} @{ Provider = 'anthropic'; EndpointHost = 'api.anthropic.com'; Authentication = 'claude-account'; Model = $null; Effort = 'xhigh' }
+    Test-Route @{} @{} @{ Provider = 'anthropic'; EndpointHost = 'api.anthropic.com'; Authentication = 'claude-account'; Model = 'default'; ModelSource = 'cli-default'; Effort = 'medium' }
+    Test-Route @{} @{ CLAUDE_CODE_EFFORT_LEVEL = 'low' } @{ Effort = 'low' }
     Test-Route @{} @{ ANTHROPIC_BASE_URL = 'https://api.anthropic.com'; ANTHROPIC_API_KEY = 'synthetic-key' } @{ Provider = 'anthropic'; Authentication = 'api-credentials' }
     Test-Route @{} @{ ANTHROPIC_BASE_URL = 'https://api.deepseek.com/anthropic'; ANTHROPIC_MODEL = 'deepseek-flash[1M]' } @{ Provider = 'compatible'; EndpointHost = 'api.deepseek.com'; Model = 'deepseek-flash[1M]'; ModelSource = 'process'; Authentication = 'provider-credentials' }
     Test-Route @{ env = @{ ANTHROPIC_BASE_URL = 'https://gateway.invalid'; ANTHROPIC_MODEL = 'configured-model'; CLAUDE_CODE_EFFORT_LEVEL = 'max' } } @{} @{ Provider = 'compatible'; Model = 'configured-model'; ModelSource = 'user-settings.env'; Effort = 'max' }
@@ -99,7 +100,7 @@ try {
     $testCount++
     Set-Fixture @{} @{ ANTHROPIC_BASE_URL = 'invalid-synthetic-url' }
     Test-Failure { & $runner -From codex -InspectRoute } 'ANTHROPIC_BASE_URL'
-    Set-Fixture
+    Set-Fixture @{} @{ ANTHROPIC_BASE_URL = 'https://gateway.invalid' }
     Test-Failure { & $runner -From codex -PromptPath 'unused' } 'No delegated model is configured'
 
     [IO.File]::WriteAllText((Join-Path $testRoot 'packet.txt'), 'Neutral synthetic review packet.')
@@ -139,8 +140,9 @@ if (-not (Test-Path -LiteralPath $requestName)) { throw 'Curated request file is
 if ([IO.File]::ReadAllText((Join-Path ([Environment]::CurrentDirectory) $requestName)) -cne [IO.File]::ReadAllText((Join-Path $env:CLAUDE_CONFIG_DIR 'packet.txt'))) { throw 'Review request content changed' }
 [IO.File]::WriteAllText((Join-Path $env:CLAUDE_CONFIG_DIR 'last-review-directory.txt'), [Environment]::CurrentDirectory)
 $actual = $model -replace '(?i)\[1m\]$', ''
+if ($model -in @('default', 'sonnet')) { $actual = 'claude-sonnet-example' }
+$sessionModel = $actual
 if ($env:REVIEW_MOCK_MODE -eq 'mismatch') { $actual = 'unexpected-model' }
-$sessionModel = $model -replace '(?i)\[1m\]$', ''
 if ($env:REVIEW_MOCK_MODE -eq 'session-mismatch') { $sessionModel = 'unexpected-model' }
 $tools = @('Read', 'Glob', 'Grep')
 $servers = @()
@@ -171,6 +173,14 @@ $events | ForEach-Object { ConvertTo-Json -InputObject $_ -Depth 10 -Compress }
 '@
     Add-FakeCli 'claude' $fakeCLI
     $env:PATH = $testRoot + [IO.Path]::PathSeparator + $savedEnvironment.PATH
+    Set-Fixture @{} @{ CLAUDE_CODE_EFFORT_LEVEL = 'max' }
+    $packet = Join-Path $testRoot 'packet.txt'
+    $native = @(& $runner -From codex -PromptPath $packet -Effort low)
+    Assert-Value ($native -contains 'Reported model: claude-sonnet-example') $true 'Native default was not resolved from the CLI result'
+    Assert-Value (($native[-1] | ConvertFrom-Json).effort) 'low' 'Task effort did not override the provider setting in the CLI'
+    $alias = @(& $runner -From codex -PromptPath $packet -Model sonnet -Effort medium)
+    Assert-Value ($alias -contains 'Reported model: claude-sonnet-example') $true 'Native family alias was not verified'
+    $testCount += 2
     $result = @(Invoke-MockReview)
     $verdict = $result[-1] | ConvertFrom-Json
     Assert-Value $verdict.model 'deepseek-flash[1M]' 'Configured context qualifier was lost'
@@ -208,9 +218,17 @@ $events | ForEach-Object { ConvertTo-Json -InputObject $_ -Depth 10 -Compress }
     Test-Failure { Invoke-MockReview 'ok' (Join-Path $testRoot 'missing-directory') } 'ReviewDirectory must contain'
     $fakeCodex = @'
 if ($args[0] -eq 'debug') {
-    @{ models = @(@{ slug = 'gpt-6.1-sol'; visibility = 'list'; supported_reasoning_levels = @(@{ effort = 'xhigh' }, @{ effort = 'max' }) }) } | ConvertTo-Json -Depth 8 -Compress
+    $levels = @(@{ effort = 'low' }, @{ effort = 'medium' }, @{ effort = 'high' })
+    @{ models = @(
+        @{ slug = 'gpt-99-sol'; priority = 5; visibility = 'list'; supported_reasoning_levels = $levels + @{ effort = 'xhigh' } }
+        @{ slug = 'internal'; priority = 0; visibility = 'hide'; supported_reasoning_levels = $levels }
+        @{ slug = 'recommended-workhorse'; priority = 1; visibility = 'list'; supported_reasoning_levels = $levels }
+    ) } | ConvertTo-Json -Depth 8 -Compress
     exit
 }
+$selectedModel = $args[[Array]::IndexOf($args, '-m') + 1]
+$selectedEffort = @($args | Where-Object { $_ -like 'model_reasoning_effort=*' }) -join ''
+[IO.File]::WriteAllText((Join-Path $env:CLAUDE_CONFIG_DIR 'codex-selection.txt'), "$selectedModel $selectedEffort")
 $request = [Console]::In.ReadToEnd()
 $index = [Array]::IndexOf($args, '-s')
 $sandbox = $args[$index + 1]
@@ -236,7 +254,16 @@ if ($sandbox -eq 'workspace-write') {
     $packet = Join-Path $testRoot 'packet.txt'
     $codexResult = @(& $runner -From claude -PromptPath $packet)
     Assert-Value $codexResult[-1] 'Synthetic Codex review completed.' 'Codex review compatibility regressed'
-    $testCount++
+    $selection = Join-Path $testRoot 'codex-selection.txt'
+    Assert-Value ([IO.File]::ReadAllText($selection)) 'recommended-workhorse model_reasoning_effort="medium"' 'CLI did not receive the recommended model and default effort'
+    $null = & $runner -From claude -PromptPath $packet -Effort xhigh
+    Assert-Value ([IO.File]::ReadAllText($selection)) 'gpt-99-sol model_reasoning_effort="xhigh"' 'Recommendation ignored supported effort'
+    $null = & $runner -From claude -PromptPath $packet -Model gpt-99-sol -Effort low
+    Assert-Value ([IO.File]::ReadAllText($selection)) 'gpt-99-sol model_reasoning_effort="low"' 'Explicit model or effort was lost'
+    $inspected = & $runner -From claude -InspectRoute -Effort high | ConvertFrom-Json
+    Assert-Value $inspected.Model 'recommended-workhorse' 'InspectRoute disagrees with the model catalog'
+    Assert-Value $inspected.Effort 'high' 'InspectRoute lost the requested effort'
+    $testCount += 4
     Test-Failure { & $runner -From claude -PromptPath $packet -Model 'unsupported-model' } 'does not advertise'
     Test-Failure { & $runner -From claude -PromptPath $packet -ReviewDirectory $curated } 'Include Codex review evidence in -PromptPath'
 

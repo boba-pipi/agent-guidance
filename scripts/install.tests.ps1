@@ -15,7 +15,10 @@ try {
         if ($entry.LinkType -ne $kind -or $entry.LinkTarget -ne (Join-Path $bundle 'agent-delegate')) {
             throw "The skill does not link to the shared bundle: $($entry.FullName)"
         }
-        foreach ($skill in @('agent-delegate', 'quality-review', 'learn', 'ui-ux-pro-max', 'unity-guideline')) {
+        foreach ($skill in @(
+            'agent-delegate', 'quality-review', 'learn', 'ui-ux-pro-max', 'unity-guideline', 'writing-plans', 'tdd', 'executing-plans',
+            'grill-with-docs', 'grilling', 'domain-modeling', 'handoff', 'improve-codebase-architecture', 'codebase-design'
+        )) {
             if (-not (Test-Path -LiteralPath (Join-Path $directory "$skill/SKILL.md") -PathType Leaf)) {
                 throw "Missing $skill in $directory"
             }

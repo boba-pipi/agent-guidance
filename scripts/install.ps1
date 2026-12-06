@@ -8,8 +8,12 @@ $repository = Split-Path -Parent $PSScriptRoot
 $upstreamSkills = @(
     'upstream/mattpocock-skills/skills/engineering/codebase-design'
     'upstream/mattpocock-skills/skills/engineering/diagnosing-bugs'
+    'upstream/mattpocock-skills/skills/engineering/domain-modeling'
+    'upstream/mattpocock-skills/skills/engineering/grill-with-docs'
+    'upstream/mattpocock-skills/skills/engineering/improve-codebase-architecture'
     'upstream/mattpocock-skills/skills/productivity/grill-me'
     'upstream/mattpocock-skills/skills/productivity/grilling'
+    'upstream/mattpocock-skills/skills/productivity/handoff'
     'upstream/ponytail/skills/ponytail'
     'upstream/application-performance/skills/performance-optimization'
     'upstream/perf-engineering/perf-engineering'

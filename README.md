@@ -30,6 +30,8 @@ pwsh -NoProfile -File ./scripts/install.ps1
 | Area | Skills |
 | --- | --- |
 | Learn a system | `learn` |
+| Plan, execute or resume multi-step work | `writing-plans`, `executing-plans` |
+| Implement a behavior test-first | `tdd` |
 | Review and verify code | `quality-review` |
 | Delegate to the other local agent | `agent-delegate` |
 | Design tests | `test-design` |
@@ -47,7 +49,7 @@ Git submodules pin the exact upstream revisions. The installer selects the follo
 
 | Source | Installed skills |
 | --- | --- |
-| [Matt Pocock's skills](https://github.com/mattpocock/skills) | `codebase-design`, `diagnosing-bugs`, `grill-me`, `grilling` |
+| [Matt Pocock's skills](https://github.com/mattpocock/skills) | `codebase-design`, `diagnosing-bugs`, `domain-modeling`, `grill-me`, `grill-with-docs`, `grilling`, `handoff`, `improve-codebase-architecture` |
 | [Ponytail](https://github.com/DietrichGebert/ponytail) | `ponytail` |
 | [Addy Osmani's agent skills](https://github.com/addyosmani/agent-skills) | `performance-optimization` |
 | [Teimurjan's skills](https://github.com/teimurjan/skills) | `perf-engineering` |

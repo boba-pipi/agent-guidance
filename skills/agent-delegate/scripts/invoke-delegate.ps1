@@ -83,9 +83,12 @@ function Resolve-ClaudeRoute {
     }
     if (-not $RequestedEffort) {
         $RequestedEffort = $values.CLAUDE_CODE_EFFORT_LEVEL
-        if ($RequestedEffort -notin @('xhigh', 'max')) { $RequestedEffort = 'xhigh' }
+        if ($RequestedEffort -notin @('low', 'medium', 'high', 'xhigh', 'max')) { $RequestedEffort = 'medium' }
     }
     $provider = Get-ClaudeProvider $values
+    if (-not $selected -and $provider.Name -eq 'anthropic') {
+        $selected, $source = 'default', 'cli-default'
+    }
     $auth = 'provider-credentials'
     if ($provider.Name -eq 'anthropic') {
         $auth = 'claude-account'
@@ -114,19 +117,12 @@ function Resolve-CodexModel {
         if ($eligible.slug -notcontains $Model) { throw "Codex model '$Model' does not advertise $Effort in the local catalog." }
         return $Model
     }
-    # Use the newest numbered generation. Break current ties by release order.
-    $current = $eligible | ForEach-Object {
-        if ($_.slug -match '^gpt-(\d+)(?:\.(\d+))?(?:-(astra|sol|terra|codex))?$') {
-            [pscustomobject]@{
-                Slug = $_.slug
-                Major = [int]$Matches[1]
-                Minor = [int]$Matches[2]
-                Variant = @{ terra = 4; sol = 3; astra = 2; codex = 1 }[[string]$Matches[3]]
-            }
-        }
-    } | Sort-Object Major, Minor, Variant -Descending | Select-Object -First 1
-    if (-not $current) { throw "No recognized Codex model advertises $Effort in the local catalog. Pass an eligible model with -Model." }
-    return $current.Slug
+    # Smaller catalog priorities appear first in the model picker. Keep catalog order for ties.
+    $recommended = $eligible | Sort-Object -Stable -Property {
+        if ($null -eq $_.priority) { [int]::MaxValue } else { [int]$_.priority }
+    } | Select-Object -First 1
+    if (-not $recommended) { throw "No visible Codex model advertises $Effort in the local catalog." }
+    return $recommended.slug
 }
 
 function Protect-ClaudeOutput {
@@ -177,7 +173,14 @@ function Read-ClaudeResult {
     $requestedBase = $RequestedModel -replace '(?i)\[1m\]$', ''
     $sessionBase = $session.model -replace '(?i)\[1m\]$', ''
     $actualBase = if ($actual.Count -eq 1) { $actual[0] -replace '(?i)\[1m\]$', '' } else { $null }
-    if ($sessionBase -ne $requestedBase -or $actualBase -ne $requestedBase) {
+    $matchesRequest = $sessionBase -eq $requestedBase
+    if ($claudeRoute.Provider -eq 'anthropic') {
+        if ($requestedBase -eq 'default') { $matchesRequest = $true }
+        elseif ($requestedBase -in @('opus', 'sonnet', 'haiku', 'fable')) {
+            $matchesRequest = $matchesRequest -or ($sessionBase -match "^claude-${requestedBase}(-|$)")
+        }
+    }
+    if (-not $sessionBase -or -not $matchesRequest -or $actualBase -ne $sessionBase) {
         throw (Protect-ClaudeOutput "Claude model did not match $RequestedModel. Provider reported: $($actual -join ', ')." $Environment)
     }
     return @{ Text = (Protect-ClaudeOutput $final.result $Environment); Model = $actual[0]; Commands = @() }
@@ -322,17 +325,24 @@ $claudeRoute = $null
 if ($Reviewer -eq 'claude') {
     $claudeRoute = Resolve-ClaudeRoute $Model $Effort
     $Model, $Effort = $claudeRoute.Model, $claudeRoute.Effort
+} elseif (-not $Effort) {
+    $Effort = 'medium'
 }
 if ($InspectRoute) {
-    if ($Reviewer -ne 'claude') { throw '-InspectRoute currently describes Claude Code routing.' }
-    $claudeRoute | Select-Object Provider, EndpointHost, Model, ModelSource, Effort, Authentication | ConvertTo-Json -Compress
+    if ($Reviewer -eq 'claude') {
+        $claudeRoute | Select-Object Provider, EndpointHost, Model, ModelSource, Effort, Authentication | ConvertTo-Json -Compress
+    } else {
+        $command = Get-Command codex -CommandType Application,ExternalScript -ErrorAction Stop | Select-Object -First 1
+        $selected = Resolve-CodexModel $command $PWD.ProviderPath
+        $source = if ($Model) { 'argument' } else { 'catalog-priority' }
+        [pscustomobject]@{ Provider = 'codex'; Model = $selected; ModelSource = $source; Effort = $Effort } | ConvertTo-Json -Compress
+    }
     return
 }
 if (-not $PromptPath) { throw 'Provide -PromptPath for the task packet.' }
 if ($Reviewer -eq 'claude' -and -not $Model) {
     throw 'No delegated model is configured. Inspect the route and pass -Model for that provider.'
 }
-if (-not $Effort) { $Effort = 'xhigh' }
 $packet = Get-Item -LiteralPath $PromptPath
 if ($packet.PSIsContainer -or $packet.Length -eq 0 -or $packet.Length -gt 400000) {
     throw 'Provide a nonempty UTF-8 task packet of at most 400,000 bytes.'

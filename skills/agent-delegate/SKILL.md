@@ -17,15 +17,27 @@ Delegate one bounded task. Pass `-From codex` in Codex and `-From claude` in Cla
 
 Use PowerShell 7.4 or later. Set `$runner` to the absolute path of `scripts/invoke-delegate.ps1` in this skill and `$hostAgent` to the current host's name.
 
+Choose effort for the particular assignment before invoking the launcher, including for review. An explicit user choice takes precedence.
+
+| Assignment | Effort |
+| --- | --- |
+| Interpret a clear test log or check one mechanical edit | `low` |
+| Implement a bounded change or review a familiar component | `medium` |
+| Reason across modules, diagnose ambiguous failures or verify compatibility | `high` |
+| Investigate subtle concurrency, data loss or a difficult disputed finding | `xhigh`, or `max` when the additional reasoning is justified and supported |
+
+Use the receiving CLI's recommended model for the assignment. Codex defaults to the first visible model by catalog priority that supports the chosen effort. When the catalog recommends a specialist model for the task, pass its exact slug with `-Model`. Claude Code uses the model configured for the active provider. Direct Anthropic can resolve its native `default` when no model is pinned. Compatible gateways and cloud providers need a model ID for that route. Preserve the user's model selection and provider boundaries.
+
 ```powershell
-& $runner -From $hostAgent -Mode review -PromptPath $packet
-& $runner -From $hostAgent -Mode test -PromptPath $packet -Repository $repo -TestCommandJson '["go","test","./..."]'
-& $runner -From $hostAgent -Mode code -PromptPath $packet -Repository $repo -Revision HEAD
+& $runner -From $hostAgent -InspectRoute -Effort high
+& $runner -From $hostAgent -Mode review -Effort high -PromptPath $packet
+& $runner -From $hostAgent -Mode test -Effort low -PromptPath $packet -Repository $repo -TestCommandJson '["go","test","./..."]'
+& $runner -From $hostAgent -Mode code -Effort medium -PromptPath $packet -Repository $repo -Revision HEAD
 ```
 
 The test and code modes take one committed revision, defaulting to `HEAD`, and return JSON with the revision, snapshot path and agent summary. Use the named revision's actual contents when scoping the task. Snapshots remain available for inspection and later cleanup. Repos requiring submodules or dependencies may need a project-specific test command to set them up.
 
-For review, use the newest eligible model at `xhigh` or `max`. The launcher checks Codex's local catalog. For Claude Code, inspect the configured provider with `& $runner -From codex -InspectRoute`. Use the configured model for compatible or cloud routes. On direct Anthropic, verify the current eligible model from CLI or vendor evidence and pass `-Model` as needed. Keep provider overrides and credentials on their intended route. Report authentication, model or sandbox failures using the recorded evidence.
+Pass the chosen `-Effort` on each call. For manual invocations that omit it, the launcher honors a supported Claude effort setting and otherwise uses `medium`. Report the model and requested effort with the result. Report authentication, model or sandbox failures using the recorded evidence.
 
 ## Progress and cancellation
 
